@@ -3,6 +3,10 @@ service cloud.firestore {
  match /databases/{database}/documents {
   function signedIn() { return request.auth != null; }
   function admin() { return signedIn() && request.auth.uid == "S5LhjYqgztUQRktO3GEni6SboAx2"; }
+  function matchesPlan(d) {
+    let p = get(/databases/$(database)/documents/plans/$(d.planId)).data;
+    return p.active == true && d.price == p.price && d.days == p.days && d.planName == p.name;
+  }
   match /users/{uid} {
    allow create: if signedIn() && request.auth.uid == uid && request.resource.data.role == "customer";
    allow read: if signedIn() && (request.auth.uid == uid || admin());
@@ -11,9 +15,12 @@ service cloud.firestore {
   }
   match /plans/{id} { allow read: if resource.data.active == true || admin(); allow create,update,delete: if admin(); }
   match /orders/{id} {
-   allow create: if signedIn() && request.resource.data.customerId == request.auth.uid && request.resource.data.status == "pending_payment" && request.resource.data.paymentStatus == "unverified";
+   allow create: if signedIn() && request.resource.data.customerId == request.auth.uid && request.resource.data.status == "pending_payment" && request.resource.data.paymentStatus == "unverified"
+     && request.resource.data.customerEmail == request.auth.token.email
+     && request.resource.data.keys().hasOnly(["customerId","customerEmail","planId","planName","days","price","status","paymentStatus","paymentMethod","paymentReference","createdAt"])
+     && matchesPlan(request.resource.data);
    allow read: if signedIn() && (resource.data.customerId == request.auth.uid || admin());
-   allow update: if admin() || (signedIn() && resource.data.customerId == request.auth.uid && request.resource.data.customerId == resource.data.customerId && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["paymentMethod","paymentReference","paymentNote","paymentStatus","status","paymentDeclaredAt"]) && request.resource.data.paymentStatus == "unverified" && request.resource.data.status == "pending_payment");
+   allow update: if admin() || (signedIn() && resource.data.customerId == request.auth.uid && resource.data.status in ["pending_payment","rejected"] && resource.data.paymentStatus != "paid" && request.resource.data.customerId == resource.data.customerId && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["paymentMethod","paymentReference","paymentNote","paymentStatus","status","paymentDeclaredAt"]) && request.resource.data.paymentStatus == "unverified" && request.resource.data.status == "pending_payment");
    allow delete: if admin();
   }
   match /settings/{id} { allow read: if true; allow write: if admin(); }

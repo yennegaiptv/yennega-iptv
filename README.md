@@ -1,22 +1,14 @@
-# YENNEGA IPTV — Version GitHub simplifiée (fichiers à la racine)
+# YENNEGA IPTV
 
-Tous les fichiers sont placés au même niveau pour faciliter l'importation depuis Android dans GitHub :
-- `index.html` : page web
-- `style.css` : styles
-- `app.js` : application web Firebase
-- `index.js` + `package.json` : Firebase Cloud Functions (racine)
-- `firebase.json` : configuration Firebase Hosting, Functions et Firestore
-- `firestore.rules` : règles de sécurité Firestore
+Gestion d'abonnements : site statique + Firebase (Authentication et Firestore), sans Cloud Functions.
+Paiement Orange Money / Moov Money déclaré par le client puis vérifié à la main.
 
-## Import dans GitHub depuis Android
-1. Décompresser ce ZIP avec l'application Fichiers du téléphone.
-2. Dans GitHub, ouvrir le dépôt puis **Add file → Upload files**.
-3. Sélectionner les fichiers qui sont maintenant tous directement dans le dossier principal (pas de sous-dossiers).
-4. Valider avec **Commit changes**.
+## Mise en service
+1. Activer Authentication > Email/Password et créer la base Firestore.
+2. Publier `firestore.rules` dans Firestore > Règles (**obligatoire après cette mise à jour**).
+3. Héberger tous les fichiers à la racine d'un site HTTPS (ex. GitHub Pages) et ajouter ce domaine dans Authentication > Domaines autorisés.
+4. Se connecter avec le compte administrateur (UID défini dans `app.js` et `firestore.rules`).
+5. Dans Administration : créer les offres, saisir les numéros et le WhatsApp d'assistance.
 
-## Déploiement Firebase
-Installer Firebase CLI sur un ordinateur ou environnement compatible Node.js, se connecter avec `firebase login`, puis depuis ce dossier exécuter `npm install` et `firebase deploy`.
-Activer Email/Password dans Firebase Authentication et créer la base Firestore. Le déploiement des Cloud Functions peut nécessiter le plan Blaze.
-
-## Important
-La configuration Firebase du front-end doit être vérifiée dans `app.js` avant publication. Le site prévoit la déclaration du paiement Orange Money/Moov Money et une vérification manuelle par l'administrateur. Ne demandez jamais le code PIN Mobile Money d'un client. Les abonnements doivent concerner des contenus distribués légalement.
+Si vous aviez déjà un dépôt, supprimez-y `index.js`, `package.json` et `README.txt`.
+Ne demandez jamais le code PIN d'un client. Ne vendez que des contenus que vous avez le droit de distribuer.

@@ -1,20 +1,166 @@
 import {auth,db} from "./firebase-config.js";
 import {onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,updateProfile,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {collection,doc,getDoc,getDocs,addDoc,setDoc,updateDoc,query,where,orderBy,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-const ADMIN_UID="S5LhjYqgztUQRktO3GEni6SboAx2"; const $=id=>document.getElementById(id); const money=n=>Number(n||0).toLocaleString("fr-FR")+" FCFA"; const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); let user=null,settings={}; const page=location.pathname.split("/").pop()||"index.html"; const msg=t=>{if($("message"))$("message").textContent=t}; const isAdmin=()=>!!user&&user.uid===ADMIN_UID;
-if($("register-form"))$("register-form").onsubmit=async e=>{e.preventDefault();try{const c=await createUserWithEmailAndPassword(auth,$("email").value,$("password").value);await updateProfile(c.user,{displayName:$("name").value});await setDoc(doc(db,"users",c.user.uid),{uid:c.user.uid,email:c.user.email,displayName:$("name").value,phone:$("phone").value,role:"customer",createdAt:serverTimestamp()});location.href="mon-compte.html"}catch(x){msg(x.message)}};
-if($("login-form"))$("login-form").onsubmit=async e=>{e.preventDefault();try{await signInWithEmailAndPassword(auth,$("email").value,$("password").value);location.href="mon-compte.html"}catch(x){msg(x.message)}};
-if($("reset"))$("reset").onclick=async()=>{try{if(!$("email").value)throw Error("Saisis ton email.");await sendPasswordResetEmail(auth,$("email").value);msg("Email de réinitialisation envoyé.")}catch(x){msg(x.message)}};
+
+const ADMIN_UID="S5LhjYqgztUQRktO3GEni6SboAx2";
+const $=id=>document.getElementById(id);
+const money=n=>Number(n||0).toLocaleString("fr-FR")+" FCFA";
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const page=location.pathname.split("/").pop()||"index.html";
+const params=new URLSearchParams(location.search);
+let user=null,settings={};
+const isAdmin=()=>user?.uid===ADMIN_UID;
+const msg=t=>{if($("message"))$("message").textContent=t};
+const ERRORS={"auth/email-already-in-use":"Un compte existe déjà avec cet email.","auth/invalid-credential":"Email ou mot de passe incorrect.","auth/invalid-email":"Adresse email invalide.","auth/weak-password":"Mot de passe trop faible.","auth/too-many-requests":"Trop de tentatives. Réessayez plus tard.","auth/network-request-failed":"Pas de connexion Internet.","permission-denied":"Action non autorisée."};
+const errorText=e=>ERRORS[e.code]||e.message;
+const today=()=>new Date().toLocaleDateString("sv-SE");
+const goLogin=()=>location.replace("connexion.html?next="+page);
+const afterLogin=()=>{const n=params.get("next");location.href=/^[a-z-]+\.html$/.test(n||"")?n:"mon-compte.html"};
+
+function status(o){
+  if(o.status==="active")return o.expiresAt&&String(o.expiresAt)<today()?["Expiré","bad"]:["Actif","ok"];
+  if(o.status==="rejected")return ["Rejetée","bad"];
+  if(o.status==="pending_activation")return ["Payé, activation en attente","wait"];
+  return o.paymentReference?["Paiement en vérification","wait"]:["À payer","wait"];
+}
+const payable=o=>["pending_payment","rejected"].includes(o.status)&&o.paymentStatus!=="paid";
+const card=(o,extra="")=>{const [label,tone]=status(o);return `<article class="order"><div class="row"><b>${esc(o.planName)} · ${money(o.price)}</b><span class="tag ${tone}">${label}</span></div>${extra}</article>`};
+
+function nav(){
+  const links=[["index.html","Accueil"],["offres.html","Offres"]];
+  if(user)links.push(["mes-commandes.html","Mes commandes"],["mon-compte.html","Mon compte"]);
+  if(isAdmin())links.push(["admin.html","Administration"]);
+  if(!user)links.push(["connexion.html","Connexion"],["inscription.html","Inscription"]);
+  document.querySelector("nav").innerHTML=links.map(([h,t])=>`<a href="${h}"${h===page?' aria-current="page"':""}>${t}</a>`).join("");
+}
+
+function form(id,action){
+  const f=$(id);if(!f)return;
+  f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector("button");b.disabled=true;msg("");
+    try{await action(f)}catch(x){msg(errorText(x))}finally{b.disabled=false}};
+}
+
+form("register-form",async()=>{
+  const name=$("name").value.trim();
+  const c=await createUserWithEmailAndPassword(auth,$("email").value,$("password").value);
+  await updateProfile(c.user,{displayName:name});
+  await setDoc(doc(db,"users",c.user.uid),{uid:c.user.uid,email:c.user.email,displayName:name,phone:$("phone").value.trim(),role:"customer",createdAt:serverTimestamp()});
+  afterLogin();
+});
+form("login-form",async()=>{await signInWithEmailAndPassword(auth,$("email").value,$("password").value);afterLogin()});
+if($("reset"))$("reset").onclick=async()=>{
+  if(!$("email").value)return msg("Saisissez votre email, puis touchez à nouveau « Mot de passe oublié ».");
+  try{await sendPasswordResetEmail(auth,$("email").value);msg("Email de réinitialisation envoyé.")}catch(x){msg(errorText(x))}
+};
 if($("logout"))$("logout").onclick=()=>signOut(auth).then(()=>location.href="index.html");
-onAuthStateChanged(auth,async u=>{user=u;if(u){try{await loadSettings();await runPage()}catch(e){console.error(e);msg(e.message)}}});
-async function loadSettings(){settings=(await getDoc(doc(db,"settings","payments"))).data()||{}}
-async function runPage(){if(page==="offres.html")await plans();if(page==="paiement.html")await paymentForm();if(page==="mes-commandes.html")await customerOrders();if(page==="mon-compte.html")await account();if(page==="admin.html")await adminPage()}
-async function plans(){try{const s=await getDocs(query(collection(db,"plans"),where("active","==",true)));$("plans").innerHTML="";s.forEach(d=>{const p=d.data();$("plans").innerHTML+=`<article class="plan"><h2>${esc(p.name)}</h2><p>${p.days} jours</p><h3>${money(p.price)}</h3><button class="btn" data-plan="${d.id}">Choisir</button></article>`});if(!s.size)$("plans").textContent="Aucune offre disponible.";$("plans").querySelectorAll("[data-plan]").forEach(btn=>btn.onclick=async()=>{if(!user){location.href="connexion.html";return}const p=(await getDoc(doc(db,"plans",btn.dataset.plan))).data();await addDoc(collection(db,"orders"),{customerId:user.uid,customerEmail:user.email,planId:btn.dataset.plan,planName:p.name,days:p.days,price:p.price,status:"pending_payment",paymentStatus:"unverified",paymentMethod:"",paymentReference:"",createdAt:serverTimestamp()});location.href="paiement.html"})}catch(e){$("plans").textContent="Erreur : "+e.message}}
-async function paymentForm(){if(!user){msg("Connecte-toi avant de déclarer un paiement.");return}$("instructions").textContent=`Orange Money : ${settings.orangeNumber||"non configuré"}\nMoov Money : ${settings.moovNumber||"non configuré"}\n${settings.instructions||"Effectue le paiement puis indique la référence."}`;const s=await getDocs(query(collection(db,"orders"),where("customerId","==",user.uid)));$("order").innerHTML="";s.forEach(d=>{if(d.data().status!=="active")$("order").innerHTML+=`<option value="${d.id}">${esc(d.data().planName)} — ${money(d.data().price)}</option>`});$("payment-form").onsubmit=async e=>{e.preventDefault();try{await updateDoc(doc(db,"orders",$("order").value),{paymentMethod:$("method").value,paymentReference:$("reference").value.trim(),paymentNote:$("note").value,paymentStatus:"unverified",status:"pending_payment",paymentDeclaredAt:serverTimestamp()});msg("Déclaration envoyée. Le paiement sera vérifié manuellement.")}catch(x){msg(x.message)}}}
-async function customerOrders(){if(!user){$("orders").textContent="Connecte-toi pour consulter tes commandes.";return}const s=await getDocs(query(collection(db,"orders"),where("customerId","==",user.uid)));$("orders").innerHTML="";s.forEach(d=>{const o=d.data();$("orders").innerHTML+=`<article class="order"><b>${esc(o.planName)}</b> · ${money(o.price)}<p>Statut : ${esc(o.status)}</p><p>Paiement : ${esc(o.paymentStatus||"non déclaré")}</p>${o.expiresAt?`<p>Expiration : ${esc(o.expiresAt)}</p>`:""}${o.activationDetails?`<details><summary>Informations d'activation</summary><pre>${esc(o.activationDetails)}</pre></details>`:""}</article>`})}
-async function account(){if(!user){$("profile").textContent="Connecte-toi pour afficher ton compte.";return}const d=(await getDoc(doc(db,"users",user.uid))).data()||{};$("profile").innerHTML=`<p><b>Nom :</b> ${esc(d.displayName||user.displayName||"—")}</p><p><b>Email :</b> ${esc(user.email)}</p><p><b>Téléphone :</b> ${esc(d.phone||"—")}</p>`}
-if($("plan-form"))$("plan-form").onsubmit=async e=>{e.preventDefault();try{if(!isAdmin())throw Error("Accès administrateur refusé.");await addDoc(collection(db,"plans"),{name:$("plan-name").value.trim(),days:Number($("plan-days").value),price:Number($("plan-price").value),active:true,createdAt:serverTimestamp()});e.target.reset();msg("Offre ajoutée.");await adminPlans()}catch(x){msg(x.message)}};
-if($("settings-form"))$("settings-form").onsubmit=async e=>{e.preventDefault();try{if(!isAdmin())throw Error("Accès administrateur refusé.");await setDoc(doc(db,"settings","payments"),{orangeNumber:$("orange").value,moovNumber:$("moov").value,instructions:$("instructions").value,supportPhone:$("support").value,updatedAt:serverTimestamp()});msg("Paramètres enregistrés.")}catch(x){msg(x.message)}};
-async function adminPage(){if(!isAdmin()){msg("Connecte-toi avec le compte administrateur autorisé.");return}$("orange").value=settings.orangeNumber||"";$("moov").value=settings.moovNumber||"";$("instructions").value=settings.instructions||"";$("support").value=settings.supportPhone||"";const s=await getDocs(query(collection(db,"orders"),orderBy("createdAt","desc")));$("admin-orders").innerHTML="";s.forEach(d=>{const o=d.data();$("admin-orders").innerHTML+=`<article class="order"><b>${esc(o.planName)}</b> · ${money(o.price)}<p>Client : ${esc(o.customerEmail||o.customerId)}</p><p>${esc(o.paymentMethod||"—")} · Réf. ${esc(o.paymentReference||"non renseignée")} · ${esc(o.status)}</p><button class="btn" data-paid="${d.id}">Confirmer paiement</button> <button class="btn secondary" data-activate="${d.id}">Activer</button> <button class="btn secondary" data-reject="${d.id}">Rejeter</button></article>`});$("admin-orders").querySelectorAll("[data-paid]").forEach(x=>x.onclick=async()=>{const r=prompt("Référence vérifiée auprès de l'opérateur :");if(r){await updateDoc(doc(db,"orders",x.dataset.paid),{paymentReference:r,paymentStatus:"paid",status:"pending_activation",paymentConfirmedAt:serverTimestamp()});await adminPage()}});$("admin-orders").querySelectorAll("[data-activate]").forEach(x=>x.onclick=async()=>{const a=prompt("Informations d'activation à transmettre au client :");if(a){const exp=prompt("Date d'expiration AAAA-MM-JJ (facultatif) :")||"";await updateDoc(doc(db,"orders",x.dataset.activate),{activationDetails:a,expiresAt:exp,status:"active",activatedAt:serverTimestamp()});await adminPage()}});$("admin-orders").querySelectorAll("[data-reject]").forEach(x=>x.onclick=async()=>{if(confirm("Rejeter cette commande ?")){await updateDoc(doc(db,"orders",x.dataset.reject),{status:"rejected"});await adminPage()}});await adminPlans()}
-async function adminPlans(){const s=await getDocs(collection(db,"plans"));$("admin-plans").innerHTML="";s.forEach(d=>$("admin-plans").innerHTML+=`<article class="order">${esc(d.data().name)} · ${money(d.data().price)} · ${d.data().active?"Active":"Masquée"} <button class="btn secondary" data-toggle="${d.id}">Activer / masquer</button></article>`);$("admin-plans").querySelectorAll("[data-toggle]").forEach(x=>x.onclick=async()=>{const r=doc(db,"plans",x.dataset.toggle),v=await getDoc(r);await updateDoc(r,{active:!v.data().active});await adminPlans()})}
+
+form("payment-form",async f=>{
+  if(!$("order").value)throw Error("Aucune commande à payer.");
+  await updateDoc(doc(db,"orders",$("order").value),{paymentMethod:$("method").value,paymentReference:$("reference").value.trim(),paymentNote:$("note").value.trim(),paymentStatus:"unverified",status:"pending_payment",paymentDeclaredAt:serverTimestamp()});
+  f.reset();msg("Déclaration envoyée. Suivez la vérification dans « Mes commandes ».");
+});
+form("plan-form",async f=>{
+  await addDoc(collection(db,"plans"),{name:$("plan-name").value.trim(),days:Number($("plan-days").value),price:Number($("plan-price").value),active:true,createdAt:serverTimestamp()});
+  f.reset();msg("Offre ajoutée.");await adminPlans();
+});
+form("settings-form",async()=>{
+  await setDoc(doc(db,"settings","payments"),{orangeNumber:$("orange").value.trim(),moovNumber:$("moov").value.trim(),instructions:$("instructions").value.trim(),supportPhone:$("support").value.trim(),updatedAt:serverTimestamp()});
+  msg("Paramètres enregistrés.");
+});
+
+const myOrders=async()=>(await getDocs(query(collection(db,"orders"),where("customerId","==",user.uid)))).docs
+  .map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+
+async function plans(){
+  const s=await getDocs(query(collection(db,"plans"),where("active","==",true)));
+  const list=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.price-b.price);
+  $("plans").innerHTML=list.map(p=>`<article class="plan"><h2>${esc(p.name)}</h2><p class="price">${money(p.price)}</p><p>${esc(p.days)} jours</p><button class="btn" data-plan="${p.id}">Choisir cette offre</button></article>`).join("")||"Aucune offre disponible pour le moment.";
+  $("plans").querySelectorAll("[data-plan]").forEach(btn=>btn.onclick=async()=>{
+    if(!user)return goLogin();
+    btn.disabled=true;
+    try{
+      const p=list.find(x=>x.id===btn.dataset.plan);
+      // Réutiliser une commande non payée évite les doublons.
+      let id=(await myOrders()).find(o=>o.planId===p.id&&o.price===p.price&&o.status==="pending_payment"&&!o.paymentReference)?.id;
+      if(!id)id=(await addDoc(collection(db,"orders"),{customerId:user.uid,customerEmail:user.email,planId:p.id,planName:p.name,days:p.days,price:p.price,status:"pending_payment",paymentStatus:"unverified",paymentMethod:"",paymentReference:"",createdAt:serverTimestamp()})).id;
+      location.href="paiement.html?order="+id;
+    }catch(x){btn.disabled=false;alert(errorText(x))}
+  });
+}
+
+async function paymentForm(){
+  $("instructions").textContent=`Orange Money : ${settings.orangeNumber||"non configuré"}\nMoov Money : ${settings.moovNumber||"non configuré"}\n${settings.instructions||"Effectuez le paiement puis indiquez la référence."}\nNe communiquez jamais votre code PIN.`;
+  const list=(await myOrders()).filter(payable);
+  $("order").innerHTML=list.map(o=>`<option value="${o.id}">${esc(o.planName)} — ${money(o.price)}</option>`).join("");
+  if(list.some(o=>o.id===params.get("order")))$("order").value=params.get("order");
+  if(!list.length)msg("Aucune commande à payer. Choisissez d'abord une offre.");
+}
+
+async function customerOrders(){
+  $("orders").innerHTML=(await myOrders()).map(o=>card(o,
+    (o.expiresAt?`<p>Expiration : ${esc(o.expiresAt)}</p>`:"")+
+    (o.activationDetails?`<details><summary>Informations d'activation</summary><pre>${esc(o.activationDetails)}</pre></details>`:"")+
+    (payable(o)?`<a class="btn" href="paiement.html?order=${o.id}">Déclarer le paiement</a>`:"")
+  )).join("")||'<p>Vous n\'avez pas encore de commande. <a href="offres.html">Voir les offres</a></p>';
+}
+
+async function account(){
+  const d=(await getDoc(doc(db,"users",user.uid))).data()||{};
+  $("profile").innerHTML=`<p><b>Nom :</b> ${esc(d.displayName||user.displayName||"—")}</p><p><b>Email :</b> ${esc(user.email)}</p><p><b>Téléphone :</b> ${esc(d.phone||"—")}</p>`;
+}
+
+async function adminPage(){
+  for(const [id,key] of [["orange","orangeNumber"],["moov","moovNumber"],["instructions","instructions"],["support","supportPhone"]])$(id).value=settings[key]||"";
+  await adminOrders();await adminPlans();
+}
+
+async function adminOrders(){
+  const s=await getDocs(query(collection(db,"orders"),orderBy("createdAt","desc")));
+  const orders=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));
+  $("admin-orders").innerHTML=s.docs.map(d=>{const o=d.data(),b=(a,t,c="")=>`<button class="btn ${c}" data-do="${a}" data-id="${d.id}">${t}</button>`;
+    return card(o,`<p>Client : ${esc(o.customerEmail||o.customerId)}<br>${esc(o.paymentMethod||"Moyen non déclaré")} · Réf. ${esc(o.paymentReference||"non renseignée")}</p>`+
+      (o.status==="pending_payment"?b("paid","Confirmer le paiement")+b("reject","Rejeter","secondary"):o.status==="pending_activation"?b("activate","Activer"):""))}).join("")||"<p>Aucune commande.</p>";
+  $("admin-orders").querySelectorAll("[data-do]").forEach(btn=>btn.onclick=async()=>{
+    const {id}=btn.dataset,o=orders[id];let data;
+    if(btn.dataset.do==="paid"){
+      const r=prompt("Référence vérifiée auprès de l'opérateur :",o.paymentReference||"")?.trim();
+      if(r)data={paymentReference:r,paymentStatus:"paid",status:"pending_activation",paymentConfirmedAt:serverTimestamp()};
+    }else if(btn.dataset.do==="activate"){
+      const a=prompt("Informations d'activation à transmettre au client :")?.trim();
+      if(!a)return;
+      const end=new Date();end.setDate(end.getDate()+Number(o.days||0));
+      const exp=prompt("Date d'expiration (AAAA-MM-JJ) :",end.toLocaleDateString("sv-SE"));
+      if(exp===null)return;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(exp))return msg("Date invalide : utilisez AAAA-MM-JJ.");
+      data={activationDetails:a,expiresAt:exp,status:"active",activatedAt:serverTimestamp()};
+    }else if(confirm("Rejeter cette commande ?"))data={status:"rejected"};
+    if(!data)return;
+    try{await updateDoc(doc(db,"orders",id),data);await adminOrders()}catch(x){msg(errorText(x))}
+  });
+}
+
+async function adminPlans(){
+  const s=await getDocs(collection(db,"plans"));
+  $("admin-plans").innerHTML=s.docs.map(d=>{const p=d.data();return `<article class="order"><div class="row"><b>${esc(p.name)} · ${money(p.price)} · ${esc(p.days)} jours</b><span class="tag ${p.active?"ok":"bad"}">${p.active?"Visible":"Masquée"}</span></div><button class="btn secondary" data-toggle="${d.id}" data-active="${p.active}">${p.active?"Masquer":"Afficher"}</button></article>`}).join("")||"<p>Aucune offre.</p>";
+  $("admin-plans").querySelectorAll("[data-toggle]").forEach(b=>b.onclick=async()=>{
+    try{await updateDoc(doc(db,"plans",b.dataset.toggle),{active:b.dataset.active!=="true"});await adminPlans()}catch(x){msg(errorText(x))}
+  });
+}
+
+function support(){
+  let n=String(settings.supportPhone||"").replace(/\D/g,"");
+  if(n.length===8)n="226"+n;
+  if(n&&!$("help"))document.querySelector("footer").insertAdjacentHTML("afterbegin",`<a id="help" href="https://wa.me/${n}">Assistance WhatsApp</a><br>`);
+}
+
+onAuthStateChanged(auth,async u=>{
+  user=u;nav();
+  if(!u&&["paiement.html","mes-commandes.html","mon-compte.html","admin.html"].includes(page))return goLogin();
+  if(page==="admin.html"&&!isAdmin()){document.querySelector("main").innerHTML="<h1>Accès refusé</h1><p>Cette page est réservée à l'administrateur.</p>";return}
+  try{
+    settings=(await getDoc(doc(db,"settings","payments"))).data()||{};support();
+    const run={"offres.html":plans,"paiement.html":paymentForm,"mes-commandes.html":customerOrders,"mon-compte.html":account,"admin.html":adminPage}[page];
+    if(run)await run();
+  }catch(e){console.error(e);const t="Chargement impossible : "+errorText(e);if($("plans"))$("plans").textContent=t;else msg(t)}
+});
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(console.error));
