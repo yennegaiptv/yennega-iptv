@@ -1,17 +1,22 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
-  function signedIn(){return request.auth != null;}
-  function admin(){return signedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';}
-  match /users/{uid}{
-   allow read: if signedIn() && (request.auth.uid==uid || admin());
-   allow create: if false; // Profil créé via Cloud Function callable
-   allow update,delete: if admin();
+  function signedIn() { return request.auth != null; }
+  function admin() { return signedIn() && request.auth.uid == "S5LhjYqgztUQRktO3GEni6SboAx2"; }
+  match /users/{uid} {
+   allow create: if signedIn() && request.auth.uid == uid && request.resource.data.role == "customer";
+   allow read: if signedIn() && (request.auth.uid == uid || admin());
+   allow update: if signedIn() && request.auth.uid == uid && request.resource.data.role == resource.data.role;
+   allow delete: if admin();
   }
-  match /plans/{id}{allow read: if resource.data.active==true || admin();allow write:if false;}
-  match /orders/{id}{allow read:if signedIn()&&(resource.data.customerId==request.auth.uid||admin());allow write:if false;}
-  match /settings/{id}{allow read:if true;allow write:if false;}
-  match /audit_logs/{id}{allow read:if admin();allow write:if false;}
-  match /{document=**}{allow read,write:if false;}
+  match /plans/{id} { allow read: if resource.data.active == true || admin(); allow create,update,delete: if admin(); }
+  match /orders/{id} {
+   allow create: if signedIn() && request.resource.data.customerId == request.auth.uid && request.resource.data.status == "pending_payment" && request.resource.data.paymentStatus == "unverified";
+   allow read: if signedIn() && (resource.data.customerId == request.auth.uid || admin());
+   allow update: if admin() || (signedIn() && resource.data.customerId == request.auth.uid && request.resource.data.customerId == resource.data.customerId && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["paymentMethod","paymentReference","paymentNote","paymentStatus","status","paymentDeclaredAt"]) && request.resource.data.paymentStatus == "unverified" && request.resource.data.status == "pending_payment");
+   allow delete: if admin();
+  }
+  match /settings/{id} { allow read: if true; allow write: if admin(); }
+  match /{document=**} { allow read,write: if false; }
  }
 }
